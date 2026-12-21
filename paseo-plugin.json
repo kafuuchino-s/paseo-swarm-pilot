@@ -1,0 +1,22 @@
+{
+  "id": "swarm-pilot",
+  "name": "Swarm Pilot",
+  "description": "Choose native collaboration strategies and per-role child model preferences for Paseo.",
+  "icon": "assets/icon.png",
+  "media": [
+    "assets/panel-en.png",
+    "assets/roles-en.png"
+  ],
+  "requirements": {
+    "paseo": ">=0.21.1"
+  },
+  "translations": {
+    "zh-CN": {
+      "description": "为 Paseo 原生协作选择策略与按角色子代理模型偏好。",
+      "media": [
+        "assets/panel-zh-CN.png",
+        "assets/roles-zh-CN.png"
+      ]
+    }
+  }
+}

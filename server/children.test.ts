@@ -1,0 +1,173 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  autoEffort, catalog, effortKey, isRoleCustomized, modelKey, patchSlot, resetRolesPatch, roles, slotChoices, slotKey,
+  SlotPatchError,
+} from "../shared/children";
+import { childPolicy } from "./children";
+
+const ready = {
+  enabled: true, status: "ready", provider: "pi", models: [
+    { id: "vendor/cheap", label: "Budget Model", thinkingOptions: [{ id: "low", label: "Low" }, { id: "high", label: "High" }] },
+    { id: "vendor/pro", label: "Pro Model", thinkingOptions: [{ id: "high", label: "High" }, { id: "xhigh", label: "XHigh" }] },
+    { id: "simple" },
+    { id: "hidden", isSelectable: false },
+  ],
+};
+const entries = [
+  ready,
+  { ...ready, provider: "disabled", enabled: false },
+  { ...ready, provider: "loading", status: "loading" },
+  { ...ready, provider: "other", models: [{ id: "vendor/cheap", thinkingOptions: [{ id: "off", label: "Off" }] }] },
+];
+const models = catalog(entries);
+const fixed = { [modelKey]: "pi/vendor/cheap", [effortKey]: "low" };
+
+test("search preserves nested model IDs, friendly names, and excludes unavailable or unselectable options", () => {
+  assert.deepEqual(slotChoices("default", "model", {}, models, "CHEAP").map(o => o.id), ["", "pi/vendor/cheap", "other/vendor/cheap"]);
+  assert.equal(slotChoices("default", "model", {}, models, "budget")[1].id, "pi/vendor/cheap");
+  assert.equal(slotChoices("default", "model", {}, models, "PI/VENDOR/CHEAP")[1].label, "Budget Model");
+  assert.equal(slotChoices("default", "model", {}, models, "other/vendor")[1].label, "cheap");
+  assert.deepEqual(slotChoices("default", "effort", {}, models).map(o => o.id), [""]);
+  assert.deepEqual(slotChoices("default", "effort", {}, models, "", "pi/vendor/cheap").map(o => o.id), ["", "low", "high"]);
+  assert.equal(slotChoices("default", "model", {}, models)[0].kind, "default");
+  assert.equal(slotChoices("default", "model", {}, models)[0].inheritedLabel, undefined);
+  assert.equal(slotChoices("executor", "model", {}, models, "", "pi/vendor/cheap")[0].inheritedLabel, "Budget Model");
+  assert.deepEqual(slotChoices("default", "effort", fixed, models)[1], { id: "low", label: "Low", kind: "option" });
+  assert.deepEqual(slotChoices("default", "effort", { [modelKey]: "pi/simple" }, models).map(o => o.id), [""]);
+});
+
+test("default and role model/effort patches disclose and reset incompatible thinking without mutating other slots", () => {
+  assert.deepEqual(patchSlot("default", "model", "", fixed, models), { [modelKey]: null });
+  assert.equal(slotChoices("default", "model", fixed, models, "", "pi/simple")[0].unsupportedEffort, "low");
+  assert.deepEqual(patchSlot("default", "model", "", fixed, models, "pi/simple"), { [modelKey]: null, [effortKey]: null });
+  assert.throws(() => patchSlot("default", "effort", "off", {}, models, "pi/vendor/cheap"), (e: unknown) => e instanceof SlotPatchError && e.code === "unavailable");
+  assert.deepEqual(patchSlot("default", "effort", "high", fixed, models), { [effortKey]: "high" });
+  assert.equal(slotChoices("default", "model", fixed, models).find(m => m.id === "pi/simple")!.unsupportedEffort, "low");
+  assert.deepEqual(patchSlot("default", "model", "pi/simple", fixed, models), { [modelKey]: "pi/simple", [effortKey]: null });
+  assert.throws(() => patchSlot("default", "model", "pi/hidden", fixed, models), (e: unknown) => e instanceof SlotPatchError && e.code === "unavailable");
+
+  // Role with its own pinned effort resets to null when default effort is unset.
+  const rolePinned = { [slotKey("executor", "model")]: "pi/vendor/cheap", [slotKey("executor", "effort")]: "low" };
+  assert.equal(slotChoices("executor", "model", rolePinned, models).find(m => m.id === "pi/vendor/pro")!.unsupportedEffort, "low");
+  assert.deepEqual(patchSlot("executor", "model", "pi/vendor/pro", rolePinned, models), {
+    [slotKey("executor", "model")]: "pi/vendor/pro",
+    [slotKey("executor", "effort")]: null,
+  });
+
+  // When default effort is pinned ("low"), picking an incompatible model for a role sets role effort to "@auto" instead of touching default.
+  assert.equal(slotChoices("researcher", "model", fixed, models).find(m => m.id === "pi/simple")!.unsupportedEffort, "low");
+  assert.deepEqual(patchSlot("researcher", "model", "pi/simple", fixed, models), {
+    [slotKey("researcher", "model")]: "pi/simple",
+    [slotKey("researcher", "effort")]: autoEffort,
+  });
+
+  // Choosing incompatible inherited default effort on a role is rejected; explicit "@auto" succeeds.
+  const researcherSimple = { ...fixed, [slotKey("researcher", "model")]: "pi/simple" };
+  assert.throws(
+    () => patchSlot("researcher", "effort", "", researcherSimple, models),
+    (e: unknown) => e instanceof SlotPatchError && e.code === "unsupported-default-effort",
+  );
+  assert.deepEqual(patchSlot("researcher", "effort", autoEffort, researcherSimple, models), {
+    [slotKey("researcher", "effort")]: autoEffort,
+  });
+  assert.equal(isRoleCustomized("researcher", researcherSimple), true);
+  assert.equal(isRoleCustomized("reviewer", researcherSimple), false);
+  const reset = resetRolesPatch();
+  for (const role of roles) {
+    assert.equal(reset[slotKey(role, "model")], null);
+    assert.equal(reset[slotKey(role, "effort")], null);
+  }
+});
+
+test("clearing default effort removes stale @auto role markers and isRoleCustomized ignores residual @auto without swallowing invalid values", () => {
+  const withRoleAuto = {
+    ...fixed,
+    [slotKey("researcher", "effort")]: autoEffort,
+    [slotKey("reviewer", "effort")]: "high",
+  };
+  assert.equal(isRoleCustomized("researcher", withRoleAuto), true);
+  assert.deepEqual(patchSlot("default", "effort", "", withRoleAuto, models), {
+    [effortKey]: null,
+    [slotKey("researcher", "effort")]: null,
+  });
+  assert.deepEqual(patchSlot("default", "model", "pi/simple", withRoleAuto, models), {
+    [modelKey]: "pi/simple",
+    [effortKey]: null,
+    [slotKey("researcher", "effort")]: null,
+  });
+  assert.equal(isRoleCustomized("researcher", { [slotKey("researcher", "effort")]: autoEffort }), false);
+  assert.equal(isRoleCustomized("researcher", { [slotKey("researcher", "effort")]: "" }), true);
+  assert.equal(isRoleCustomized("researcher", { [slotKey("researcher", "effort")]: 42 }), true);
+  assert.equal(isRoleCustomized("researcher", { [slotKey("researcher", "model")]: "" }), true);
+});
+
+test("childPolicy resolves childLaunch and roleLaunches with independent catalog checks and per-role blocking", async () => {
+  const snapshot = async () => ({ entries });
+  const root = { provider: "pi", model: "vendor/cheap" };
+  const blocked = { blocked: true };
+
+  const baseline = await childPolicy("ultra", {}, root, snapshot);
+  const expectedBase = { provider: "pi/vendor/cheap", thinkingOptions: ["low", "high"] };
+  assert.deepEqual(baseline, {
+    childLaunch: expectedBase,
+    roleLaunches: { executor: expectedBase, reviewer: expectedBase, researcher: expectedBase },
+  });
+
+  const hetero = await childPolicy("orchestrator+swarm", {
+    [slotKey("executor", "model")]: "pi/vendor/cheap",
+    [slotKey("executor", "effort")]: "low",
+    [slotKey("reviewer", "model")]: "pi/vendor/pro",
+    [slotKey("reviewer", "effort")]: "xhigh",
+  }, root, snapshot);
+  assert.deepEqual(hetero, {
+    childLaunch: expectedBase,
+    roleLaunches: {
+      executor: { provider: "pi/vendor/cheap", thinkingOptions: ["low", "high"], thinkingOptionId: "low" },
+      reviewer: { provider: "pi/vendor/pro", thinkingOptions: ["high", "xhigh"], thinkingOptionId: "xhigh" },
+      researcher: expectedBase,
+    },
+  });
+
+  const withAuto = await childPolicy("swarm", {
+    ...fixed,
+    [slotKey("researcher", "model")]: "pi/simple",
+    [slotKey("researcher", "effort")]: autoEffort,
+  }, root, snapshot);
+  assert.deepEqual(withAuto.roleLaunches?.researcher, { provider: "pi/simple", thinkingOptions: [] });
+  assert.deepEqual(withAuto.roleLaunches?.executor, {
+    provider: "pi/vendor/cheap", thinkingOptions: ["low", "high"], thinkingOptionId: "low",
+  });
+
+  for (const bad of ["vendor/cheap", "pi/hidden", "loading/vendor/cheap", "disabled/vendor/cheap", "", 42]) {
+    const partial = await childPolicy("orchestrator", { [slotKey("reviewer", "model")]: bad }, root, snapshot);
+    assert.deepEqual(partial.childLaunch, expectedBase);
+    assert.deepEqual(partial.roleLaunches?.executor, expectedBase);
+    assert.deepEqual(partial.roleLaunches?.researcher, expectedBase);
+    assert.deepEqual(partial.roleLaunches?.reviewer, blocked);
+  }
+
+  const badEffort = await childPolicy("boost", { [slotKey("reviewer", "effort")]: "off" }, root, snapshot);
+  assert.deepEqual(badEffort.roleLaunches?.reviewer, blocked);
+  assert.deepEqual(badEffort.roleLaunches?.executor, expectedBase);
+
+  const pinnedOverBlocked = await childPolicy("orchestrator", {
+    [modelKey]: "pi/hidden",
+    [slotKey("executor", "model")]: "pi/vendor/pro",
+    [slotKey("executor", "effort")]: "high",
+  }, root, snapshot);
+  assert.deepEqual(pinnedOverBlocked.childLaunch, blocked);
+  assert.deepEqual(pinnedOverBlocked.roleLaunches?.executor, {
+    provider: "pi/vendor/pro", thinkingOptions: ["high", "xhigh"], thinkingOptionId: "high",
+  });
+  assert.deepEqual(pinnedOverBlocked.roleLaunches?.reviewer, blocked);
+  assert.deepEqual(pinnedOverBlocked.roleLaunches?.researcher, blocked);
+
+  const failed = async () => { throw new Error("offline"); };
+  assert.deepEqual(await childPolicy("swarm", fixed, root, failed), {
+    childLaunch: blocked,
+    roleLaunches: { executor: blocked, reviewer: blocked, researcher: blocked },
+  });
+  assert.deepEqual(await childPolicy("off", fixed, root, failed), {});
+  assert.deepEqual(await childPolicy("persistent", fixed, root, failed), {});
+});
