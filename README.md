@@ -1,5 +1,7 @@
 # Swarm Pilot
 
+English | [简体中文](./README.zh-CN.md) · [Plugin Overview](./OVERVIEW.md)
+
 A [Paseo](https://paseo.sh) plugin that adds a collaboration strategy selector and optional per-role child model preferences on top of Paseo's native multi-agent orchestration.
 
 ![Swarm Pilot panel](./assets/panel-en.png)

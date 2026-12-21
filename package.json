@@ -16,6 +16,7 @@
     "OVERVIEW.md",
     "OVERVIEW.*.md",
     "README.md",
+    "README.*.md",
     "LICENSE",
     "assets/",
     "index.client.ts",
