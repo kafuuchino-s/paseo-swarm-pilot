@@ -1,6 +1,6 @@
 {
   "name": "@kafuuchino-s/paseo-swarm-pilot",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Choose native collaboration strategies and per-role child model preferences for Paseo.",
   "license": "MIT",
   "repository": {

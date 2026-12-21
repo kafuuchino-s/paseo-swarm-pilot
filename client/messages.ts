@@ -24,6 +24,7 @@ const en = {
     model: "Model",
     effort: "Thinking",
     resetRoles: "Reset role overrides",
+    resetToGlobal: "Use global defaults",
     a11y: "{{label}}: {{value}}",
   },
   page: {
@@ -74,6 +75,25 @@ const en = {
     unavailable: "Option is no longer available. Please choose again.",
     unsupportedDefaultEffort: "Selected model does not support the default thinking level. Choose another level or Auto.",
   },
+  settings: {
+    title: "Defaults",
+    strategySection: "Default collaboration",
+    strategyHint: "Inherited by every new conversation on this host. Individual conversations can still override it.",
+    childHint: "Applied whenever a delegating strategy is active. Keep Follow main agent to match each conversation's model.",
+    effortHint: "Choose a specific model above to pin a fixed thinking level. Auto adapts to each conversation's model and role.",
+    rolesSection: "Role defaults",
+    rolesInfo: "Optional per-role defaults for Executor, Reviewer, and Researcher across conversations.",
+    roleEffortHint: "Pin a model for this role or the default child model to fix a thinking level.",
+    resetSection: "Reset",
+    resetLabel: "Reset host defaults",
+    resetHint: "Clears the default strategy, child model, and role assignments on this host.",
+    resetAction: "Reset",
+    resetDone: "Host defaults reset",
+    loading: "Loading settings...",
+    loadFailed: "Unable to load settings.",
+    invalid: "Stored settings are invalid. Reset to restore defaults.",
+    retry: "Retry",
+  },
 } as const;
 
 const zhCN = {
@@ -98,6 +118,7 @@ const zhCN = {
     model: "模型",
     effort: "思考强度",
     resetRoles: "恢复角色默认",
+    resetToGlobal: "恢复全局默认",
     a11y: "{{label}}：{{value}}",
   },
   page: {
@@ -145,6 +166,25 @@ const zhCN = {
     saveFailed: "未能保存设置",
     unavailable: "选项已不可用，请重新选择。",
     unsupportedDefaultEffort: "当前模型不支持默认思考强度，请选择其他档位或自动。",
+  },
+  settings: {
+    title: "默认配置",
+    strategySection: "默认协作",
+    strategyHint: "此主机上的每个新对话默认继承，单个对话仍可在输入框面板中临时覆盖。",
+    childHint: "启用会派发子代理的策略时生效。保持「跟随主代理」即可匹配各对话的主模型。",
+    effortHint: "选择具体模型后可固定思考强度；自动模式会按各对话的模型与角色动态分档。",
+    rolesSection: "按角色默认分配",
+    rolesInfo: "可选地为执行、审查和调研三个角色预设跨对话默认模型与思考强度。",
+    roleEffortHint: "为此角色或默认子代理指定模型后，即可固定思考强度。",
+    resetSection: "重置",
+    resetLabel: "恢复默认设置",
+    resetHint: "清空此主机上的默认策略、默认子代理模型和按角色分配。",
+    resetAction: "恢复默认",
+    resetDone: "已恢复默认设置",
+    loading: "正在加载设置…",
+    loadFailed: "无法加载设置。",
+    invalid: "已保存的设置无效，请重置以恢复默认。",
+    retry: "重试",
   },
 } as const;
 

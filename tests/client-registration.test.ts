@@ -18,26 +18,29 @@ function loadClient() {
   }
 }
 
-test("Paseo registers just the draft selector and live strategy pill after reload", () => {
+test("Paseo registers the draft selector, live strategy pill, and settings screen after reload", () => {
   const contribute = loadClient();
-  const items = new Set<string>(), pills = new Set<string>();
-  // Paseo v0.21.1 packages/app/src/plugins/evaluate.ts: requireId and addComposerItem.
+  const items = new Set<string>(), pills = new Set<string>(), screens = new Set<string>();
+  // Paseo v0.21.1 packages/app/src/plugins/evaluate.ts: requireId and addComposerItem / addSettingsScreen.
   const register = (ids: Set<string>) => ({ id, Component }: { id: string; Component: unknown }) => {
-    assert.match(id, /^[a-z][a-z0-9-]*$/, `Invalid composer item id: ${id}`);
-    assert.ok(!ids.has(id), `Duplicate composer item: ${id}`);
+    assert.match(id, /^[a-z][a-z0-9-]*$/, `Invalid contribution id: ${id}`);
+    assert.ok(!ids.has(id), `Duplicate contribution: ${id}`);
     assert.equal(typeof Component, "function");
     ids.add(id);
     return () => { ids.delete(id); };
   };
   const client = {
-    addComposerItem: register(items), addComposerPillItem: register(pills),
+    addComposerItem: register(items),
+    addComposerPillItem: register(pills),
+    addSettingsScreen: register(screens),
   } as unknown as PluginClientContext;
   for (let i = 0; i < 2; i++) {
     const cleanup = contribute(client);
     assert.deepEqual([...items], ["pilot-mode"]);
     assert.deepEqual([...pills], ["pilot"]);
+    assert.deepEqual([...screens], ["defaults"]);
     cleanup();
-    assert.equal(items.size + pills.size, 0);
+    assert.equal(items.size + pills.size + screens.size, 0);
   }
 });
 

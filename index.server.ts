@@ -1,12 +1,15 @@
 import { defineAgentTool, type PluginServerContext } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import { key, selection } from "./shared/pilot";
+import { defaultsSettings, emptyDefaults, mergeDefaults } from "./shared/settings";
 import { childPolicy } from "./server/children";
 import { instructions, policyPrompt } from "./server/policy";
 
 const parent = "paseo.parent-agent-id";
 
 export default function contribute(server: PluginServerContext) {
+  const settings = server.registerSettings(defaultsSettings);
+
   return server.addHook("agent.open.before", async ({ request: r }) => {
     const caps = r.capabilities;
     if (!r.provider || !r.workspaceId || r.purpose !== "interactive" || r.background || r.labels[parent] ||
@@ -18,14 +21,20 @@ export default function contribute(server: PluginServerContext) {
       async execute(_, { agent, paseo }) {
         if (agent.id !== r.agentId || agent.workspaceId !== r.workspaceId || agent.provider !== r.provider ||
             agent.parentAgentId || agent.background) throw new Error("Main interactive session only.");
-        // Metadata can change after launch. A refresh reads without reopening the session.
-        const live = (await paseo.agents.ref(agent.id).refresh())?.agent;
+        // Metadata and host defaults can change after launch. Refresh reads without reopening the session.
+        const [refreshed, stored] = await Promise.all([
+          paseo.agents.ref(agent.id).refresh(),
+          settings.read().catch(() => null),
+        ]);
+        const live = refreshed?.agent;
         if (!live || live.id !== agent.id || live.workspaceId !== agent.workspaceId || live.provider !== agent.provider ||
             live.archivedAt || live.background || live.labels?.[parent]) {
           throw new Error("Unable to verify the main session; ignore previous Pilot guidance.");
         }
-        const strategy = selection(live.metadata?.[key]);
-        const child = await childPolicy(strategy, live.metadata ?? {}, live, () => paseo.providers.snapshot());
+        const defaults = stored?.status === "ready" ? stored.values : emptyDefaults;
+        const strategy = selection(live.metadata?.[key], defaults.strategy);
+        const metadata = mergeDefaults(live.metadata ?? {}, defaults);
+        const child = await childPolicy(strategy, metadata, live, () => paseo.providers.snapshot());
         return { structuredContent: { strategy, ...child, instructions: instructions(strategy) } };
       },
     });

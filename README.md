@@ -30,7 +30,7 @@ paseo plugin add git:kafuuchino-s/paseo-swarm-pilot
 
 - **Single unified entry point** across draft composers, the New workspace screen, and active top-level interactive sessions (automatically hidden on child and background sessions).
 - **8 collaboration modes**: `Off`, `Smart (Recommended)`, `Ultra`, `Persistent`, `Orchestrator`, `Swarm`, `Orchestrator + Swarm`, and `Boost` (DeepCoder & DeepInvestigator).
-- **Default child baseline + per-role overrides**: configure default child model & thinking level, plus optional overrides for `executor`, `reviewer`, and `researcher` validated against Paseo's live provider catalog.
+- **Host defaults + per-conversation overrides**: configure global default strategy, child model/thinking, and per-role overrides (`executor`, `reviewer`, `researcher`) once in **Settings → Plugins → Swarm Pilot**, with instant per-conversation overrides validated against Paseo's live provider catalog.
 - **Native runtime localization**: automatically follows Paseo **Settings → Language** (`en` and `zh-CN`).
 - **Zero runtime dependencies**: pure TypeScript, no subprocesses, no external network calls, no filesystem or credential access.
 

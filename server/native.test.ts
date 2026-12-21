@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { it, type TestContext } from "node:test";
 import type {
   AgentToolContext, PluginHookAgent, PluginHookContext, PluginHookPayload, PluginHookResult,
-  PluginHooks, PluginServerContext, PluginSessionOpenRequest,
+  PluginHooks, PluginServerContext, PluginSessionOpenRequest, PluginSettingsState,
 } from "@getpaseo/plugin/server";
 import contribute from "../index.server.ts";
 import { key } from "../shared/pilot";
-import { effortKey, modelKey, slotKey } from "../shared/children";
-
+import { autoEffort, effortKey, modelKey, slotKey } from "../shared/children";
+import { defaultsSchema, defaultsSettings, emptyDefaults, followDefault, type Defaults } from "../shared/settings";
 type Hooks = { [K in keyof PluginHooks]?: (event: PluginHookPayload<K>, ctx: PluginHookContext) => Promise<PluginHookResult<K>> };
 const capabilities = { tools: true, disabledTools: [], appendSystemPrompt: true, mcpServers: false };
 
@@ -37,7 +37,19 @@ async function setup(t: TestContext) {
   const ctx: AgentToolContext = { agent, paseo, signal: new AbortController().signal,
     notifications: { send: async () => assert.fail("unexpected notification") } };
   const hooks: Hooks = {};
+  let settingsState: PluginSettingsState<typeof defaultsSchema> = {
+    status: "ready", revision: "rev-1", values: structuredClone(emptyDefaults),
+  };
+  let registeredSettings = false;
   const close = contribute({
+    registerSettings(definition: unknown) {
+      assert.equal(definition, defaultsSettings);
+      registeredSettings = true;
+      return {
+        read: async () => structuredClone(settingsState),
+        subscribe: () => () => {},
+      };
+    },
     addHook<K extends keyof Hooks>(name: K, handler: Hooks[K]) {
       assert.ok(!(name in hooks));
       hooks[name] = handler;
@@ -45,7 +57,14 @@ async function setup(t: TestContext) {
     },
   } as unknown as PluginServerContext);
   t.after(async () => { await close(); assert.deepEqual(Object.keys(hooks), []); });
+  assert.equal(registeredSettings, true);
   assert.deepEqual(Object.keys(hooks), ["agent.open.before"]);
+  function setDefaults(next: Partial<Defaults>) {
+    settingsState = { status: "ready", revision: `rev-${Date.now()}`, values: defaultsSchema.parse(next) };
+  }
+  function setInvalidDefaults(error: string) {
+    settingsState = { status: "invalid", revision: "rev-bad", error };
+  }
   async function open(extra: Partial<PluginSessionOpenRequest> = {}) {
     const request: PluginSessionOpenRequest = {
       agentId: agent.id, workspaceId: agent.workspaceId, provider: agent.provider, cwd: agent.cwd, title: null,
@@ -61,7 +80,7 @@ async function setup(t: TestContext) {
     if (result.isError) throw new Error(result.text);
     return result.structuredContent as Record<string, unknown>;
   }
-  return { ctx, live, launch, open, policy };
+  return { ctx, live, launch, open, policy, setDefaults, setInvalidDefaults };
 }
 
 it("only adds one read-only tool and prompt, leaving other open settings intact", async t => {
@@ -173,4 +192,54 @@ it("follows live model changes and resolves hot role overrides independently wit
   assert.deepEqual((pinnedDefault.roleLaunches as Record<string, unknown>).researcher, {
     provider: "pi/vendor/cheap", thinkingOptions: ["low", "high"], thinkingOptionId: "high",
   });
+});
+
+it("inherits host defaults live and honors per-conversation overrides including explicit off and @default", async t => {
+  const { live, policy, setDefaults, setInvalidDefaults } = await setup(t);
+  setDefaults({
+    strategy: "ultra",
+    childModel: "pi/vendor/cheap",
+    childThinking: "high",
+    reviewerModel: "pi/vendor/pro",
+    reviewerThinking: "xhigh",
+    researcherThinking: autoEffort,
+  });
+
+  // Untouched conversation inherits host defaults immediately without reopening.
+  const inherited = await policy();
+  assert.equal(inherited.strategy, "ultra");
+  assert.deepEqual(inherited.childLaunch, {
+    provider: "pi/vendor/cheap", thinkingOptions: ["low", "high"], thinkingOptionId: "high",
+  });
+  assert.deepEqual(inherited.roleLaunches, {
+    executor: { provider: "pi/vendor/cheap", thinkingOptions: ["low", "high"], thinkingOptionId: "high" },
+    reviewer: { provider: "pi/vendor/pro", thinkingOptions: ["high", "xhigh"], thinkingOptionId: "xhigh" },
+    researcher: { provider: "pi/vendor/cheap", thinkingOptions: ["low", "high"] },
+  });
+
+  // Per-conversation overrides win over host defaults, including @default and @auto clears.
+  live.metadata[modelKey] = followDefault;
+  live.metadata[effortKey] = autoEffort;
+  live.metadata[slotKey("reviewer", "model")] = followDefault;
+  live.metadata[slotKey("reviewer", "effort")] = followDefault;
+  const overridden = await policy();
+  const main = { provider: "codex/vendor/default", thinkingOptions: [] };
+  assert.equal(overridden.strategy, "ultra");
+  assert.deepEqual(overridden.childLaunch, main);
+  assert.deepEqual(overridden.roleLaunches, { executor: main, reviewer: main, researcher: main });
+
+  // Explicit "off" in conversation overrides non-off host strategy.
+  live.metadata[key] = "off";
+  const turnedOff = await policy();
+  assert.equal(turnedOff.strategy, "off");
+  assert.equal(turnedOff.childLaunch, undefined);
+
+  // Invalid persisted host settings fail safe without crashing explicit conversation settings.
+  delete live.metadata[key];
+  delete live.metadata[modelKey];
+  delete live.metadata[effortKey];
+  delete live.metadata[slotKey("reviewer", "model")];
+  delete live.metadata[slotKey("reviewer", "effort")];
+  setInvalidDefaults("corrupt json");
+  assert.equal((await policy()).strategy, "off");
 });

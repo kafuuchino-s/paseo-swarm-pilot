@@ -173,6 +173,7 @@ export function slotChoices(
 
 export function patchSlot(
   slot: Slot, kind: FieldKind, value: string, metadata: Metadata, models: Model[], main?: string,
+  resetUnboundEffort = false,
 ): Record<string, string | null> {
   const options = slotChoices(slot, kind, metadata, models, "", main);
   const chosen = options.find(o => o.id === value);
@@ -195,7 +196,7 @@ export function patchSlot(
   const effort = effectiveEffortId(slot, metadata);
   const nextModelId = value || inheritedModelId(slot, metadata, main);
   const target = models.find(m => m.id === nextModelId);
-  if (effort && target && !target.levels.some(o => o.id === effort)) {
+  if (effort && ((resetUnboundEffort && !nextModelId) || (target && !target.levels.some(o => o.id === effort)))) {
     const effortTarget = slotKey(slot, "effort");
     patch[effortTarget] = slot !== "default" && pinnedValue(metadata, "default", "effort") ? autoEffort : null;
     if (slot === "default") clearStaleRoleAuto(metadata, patch);

@@ -39,10 +39,11 @@ type Props = SelectionProps & {
   main?: string;
   models: Model[] | null;
   failed: boolean;
+  inSettings?: boolean;
   retry(): void;
 };
 
-export function ChildMenu({ slot, kind, main, metadata, models, failed, retry, ...row }: Props) {
+export function ChildMenu({ slot, kind, main, metadata, models, failed, inSettings, retry, ...row }: Props) {
   const { t } = useTranslation(messages);
   const [query, setQuery] = useState("");
   const rawItems = slotChoices(slot, kind, metadata, models ?? [], query, main);
@@ -87,7 +88,11 @@ export function ChildMenu({ slot, kind, main, metadata, models, failed, retry, .
   const items = rawItems.map(formatChoice);
   if (kind === "model" && models) {
     const inherited = inheritedModelId(slot, metadata, main);
-    if (!inherited || !models.some(m => m.id === inherited)) {
+    if (inSettings) {
+      if (slot !== "default" && inherited && !models.some(m => m.id === inherited)) {
+        items[0].description = t("picker.warnDefaultModelUnavailable");
+      }
+    } else if (!inherited || !models.some(m => m.id === inherited)) {
       items[0].description = slot === "default"
         ? t("picker.warnMainModelUnknown")
         : t("picker.warnDefaultModelUnavailable");

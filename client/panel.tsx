@@ -5,8 +5,12 @@ import { Pressable, Text, View } from "react-native";
 import { key, selection, type Strategy } from "../shared/pilot";
 import {
   autoEffort, catalog, delegates, effectiveModelId, hasInvalidValue, isRoleCustomized, mainModel, patchSlot,
-  pinnedValue, resetRolesPatch, roles, shortId, SlotPatchError, type FieldKind, type Model, type Role, type Slot,
+  pinnedValue, roles, shortId, SlotPatchError, type FieldKind, type Model, type Role, type Slot,
 } from "../shared/children";
+import {
+  clearConversationOverridesPatch, emptyDefaults, encodeOverridePatch, encodeStrategyOverride,
+  hasConfiguredDefaults, hasConversationOverrides, mergeDefaults, resetRolesOverridePatch, type Defaults,
+} from "../shared/settings";
 import { ChildMenu, ChoiceRow } from "./child-menu";
 import { messages, roleHintKey, roleLabelKey, strategyKey } from "./messages";
 
@@ -19,12 +23,17 @@ type Page =
   | { kind: "slot"; slot: Slot; field: FieldKind };
 
 type Summary = { text: string; warn?: boolean };
-type Props = Pick<PluginComposerItemProps, "theme"> & { composer: PluginComposer; showTitle?: boolean; open?: boolean };
+type Props = Pick<PluginComposerItemProps, "theme"> & {
+  composer: PluginComposer;
+  defaults?: Defaults;
+  showTitle?: boolean;
+  open?: boolean;
+};
 
 const pageKey = (page: Page) =>
   !page ? "home" : page.kind === "slot" ? `${page.slot}:${page.field}` : page.kind;
 
-export function PilotPanel({ composer, theme, showTitle, open = true }: Props) {
+export function PilotPanel({ composer, defaults = emptyDefaults, theme, showTitle, open = true }: Props) {
   const { providers } = usePaseo();
   const { t } = useTranslation(messages);
   const toast = useToast();
@@ -34,9 +43,10 @@ export function PilotPanel({ composer, theme, showTitle, open = true }: Props) {
   const [models, setModels] = useState<Model[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, retry] = useState(0);
-  const metadata = composer.agent.metadata;
+  const rawMetadata = composer.agent.metadata;
+  const metadata = mergeDefaults(rawMetadata, defaults);
   const main = mainModel(composer.agent);
-  const strategy = selection(metadata[key]);
+  const strategy = selection(rawMetadata[key], defaults.strategy);
   const enabled = delegates(strategy);
   const { foreground, foregroundMuted, surface2, statusWarning } = theme.colors;
   const size = theme.fontSize?.base ?? 14;
@@ -92,7 +102,7 @@ export function PilotPanel({ composer, theme, showTitle, open = true }: Props) {
     if (page.kind !== "strategy" && !enabled) return;
     if (page.kind === "strategy") {
       if (value === strategy) return back();
-      return commit({ [key]: value === "off" ? null : value }, back);
+      return commit(encodeStrategyOverride(value as Strategy, defaults), back);
     }
     const own = pinnedValue(metadata, page.slot, page.field);
     const defaultEffort = pinnedValue(metadata, "default", "effort");
@@ -101,7 +111,7 @@ export function PilotPanel({ composer, theme, showTitle, open = true }: Props) {
     if (value === current) return back();
     try {
       const patch = patchSlot(page.slot, page.field, value, metadata, models ?? [], main);
-      await commit(patch, back);
+      await commit(encodeOverridePatch(patch, defaults), back);
     } catch (error) {
       const message = error instanceof SlotPatchError
         ? (error.code === "unsupported-default-effort" ? t("error.unsupportedDefaultEffort") : t("error.unavailable"))
@@ -172,6 +182,7 @@ export function PilotPanel({ composer, theme, showTitle, open = true }: Props) {
   }
 
   const customizedAny = roles.some(r => isRoleCustomized(r, metadata));
+  const overriddenAny = hasConversationOverrides(rawMetadata) && hasConfiguredDefaults(defaults);
   const isModelPicker = page?.kind === "slot" && page.field === "model";
 
   const content = page === null ? <>
@@ -184,6 +195,13 @@ export function PilotPanel({ composer, theme, showTitle, open = true }: Props) {
       onPress={() => setPage({ kind: "slot", slot: "default", field: "effort" })} />
     <NavRow label={t("row.roles")} value={rolesSummary()} disabled={!enabled}
       onPress={() => setPage({ kind: "roles" })} />
+    {overriddenAny && <Pressable accessibilityRole="button" accessibilityLabel={t("row.resetToGlobal")}
+      disabled={saving} accessibilityState={{ disabled: saving }}
+      onPress={() => void commit(clearConversationOverridesPatch())}
+      style={({ pressed }) => ({ minHeight: 44, justifyContent: "center", alignItems: "center",
+        marginTop: 4, borderRadius: 8, backgroundColor: pressed ? surface2 : undefined })}>
+      <Text style={{ color: foregroundMuted, fontSize: small }}>{t("row.resetToGlobal")}</Text>
+    </Pressable>}
   </> : <>
     <Pressable accessibilityRole="button"
       accessibilityLabel={page.kind === "slot" && page.slot !== "default" ? t("page.backToRoles") : t("page.backToHome")}
@@ -212,7 +230,7 @@ export function PilotPanel({ composer, theme, showTitle, open = true }: Props) {
         </View>)}
         {customizedAny && <Pressable accessibilityRole="button" accessibilityLabel={t("row.resetRoles")}
           disabled={saving} accessibilityState={{ disabled: saving }}
-          onPress={() => void commit(resetRolesPatch())}
+          onPress={() => void commit(resetRolesOverridePatch(defaults))}
           style={({ pressed }) => ({ minHeight: 44, justifyContent: "center", alignItems: "center",
             marginTop: 8, borderRadius: 8, backgroundColor: pressed ? surface2 : undefined })}>
           <Text style={{ color: foregroundMuted, fontSize: small }}>{t("row.resetRoles")}</Text>
