@@ -18,7 +18,7 @@ export default function contribute(server: PluginServerContext) {
     const policy = defineAgentTool({
       name: "pilot_policy", description: "Read this conversation's current collaboration strategy. No actions.",
       input: z.strictObject({}),
-      async execute(_, { agent, paseo }) {
+      async execute(_, { agent, paseo, signal }) {
         if (agent.id !== r.agentId || agent.workspaceId !== r.workspaceId || agent.provider !== r.provider ||
             agent.parentAgentId || agent.background) throw new Error("Main interactive session only.");
         // Metadata and host defaults can change after launch. Refresh reads without reopening the session.
@@ -34,7 +34,7 @@ export default function contribute(server: PluginServerContext) {
         const defaults = stored?.status === "ready" ? stored.values : emptyDefaults;
         const strategy = selection(live.metadata?.[key], defaults.strategy);
         const metadata = mergeDefaults(live.metadata ?? {}, defaults);
-        const child = await childPolicy(strategy, metadata, live, () => paseo.providers.snapshot());
+        const child = await childPolicy(strategy, metadata, live, paseo.providers, { signal });
         return { structuredContent: { strategy, ...child, instructions: instructions(strategy) } };
       },
     });

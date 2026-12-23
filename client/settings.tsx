@@ -4,11 +4,11 @@ import {
 import {
   Icon, Modal, SettingsAction, SettingsCard, SettingsRow, SettingsSection, SettingsSelect, useToast,
 } from "@getpaseo/plugin/client/ui";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import {
-  autoEffort, catalog, effectiveModelId, hasInvalidValue, patchSlot, pinnedValue, roles, shortId, SlotPatchError,
-  type FieldKind, type Metadata, type Model, type Role, type Slot,
+  autoEffort, effectiveModelId, hasInvalidValue, patchSlot, pinnedValue, providerOf, roles, shortId, SlotPatchError,
+  type FieldKind, type Metadata, type Role, type Slot,
 } from "../shared/children";
 import type { Strategy } from "../shared/pilot";
 import {
@@ -17,6 +17,7 @@ import {
 } from "../shared/settings";
 import { ChildMenu } from "./child-menu";
 import { messages, roleHintKey, roleLabelKey, strategyKey } from "./messages";
+import { useModelCatalog } from "./use-models";
 
 const strategies: Strategy[] = ["off", "smart", "ultra", "persistent", "orchestrator", "swarm", "orchestrator+swarm", "boost"];
 
@@ -28,23 +29,12 @@ export function PilotSettings({ theme }: PluginSurfaceProps) {
   const { providers } = usePaseo();
   const { t } = useTranslation(messages);
   const toast = useToast();
-  const [models, setModels] = useState<Model[] | null>(null);
-  const [failed, setFailed] = useState(false);
-  const [attempt, retry] = useState(0);
+  const { models, loading, failed, retry } = useModelCatalog(providers);
   const [picker, setPicker] = useState<Picker>(null);
   const lock = useRef(false);
   const { foregroundMuted, surface2, statusWarning, statusDanger } = theme.colors;
   const size = theme.fontSize?.base ?? 14;
   const small = theme.fontSize?.sm ?? 12;
-
-  useEffect(() => {
-    let active = true;
-    setFailed(false);
-    providers.snapshot().then(snapshot => {
-      if (active) setModels(catalog(snapshot.entries));
-    }).catch(() => { if (active) setFailed(true); });
-    return () => { active = false; };
-  }, [providers, attempt]);
 
   const busy = settings.saving;
 
@@ -111,6 +101,11 @@ export function PilotSettings({ theme }: PluginSurfaceProps) {
     }
   }
 
+  const isProviderLoading = (modelId?: string) => {
+    const provider = providerOf(modelId);
+    return !!provider && loading.has(provider);
+  };
+
   function slotSummary(slot: Slot, field: FieldKind): Summary {
     if (hasInvalidValue(metadata, slot, field)) return { text: t("summary.invalidConfig"), warn: true };
     const own = pinnedValue(metadata, slot, field);
@@ -118,27 +113,29 @@ export function PilotSettings({ theme }: PluginSurfaceProps) {
       if (!own) return { text: slot === "default" ? t("summary.followMain") : t("summary.followDefaultModel") };
       const match = models?.find(m => m.id === own);
       if (match) return { text: match.label };
-      return models
-        ? { text: t("summary.unavailableValue", { value: shortId(own) }), warn: true }
-        : { text: shortId(own) };
+      return !models || isProviderLoading(own)
+        ? { text: shortId(own) }
+        : { text: t("summary.unavailableValue", { value: shortId(own) }), warn: true };
     }
 
     if (slot !== "default" && own === autoEffort) return { text: t("summary.autoEffort") };
-    const target = models?.find(m => m.id === effectiveModelId(slot, metadata));
+    const targetId = effectiveModelId(slot, metadata);
+    const target = models?.find(m => m.id === targetId);
+    const targetLoading = !models || isProviderLoading(targetId);
     if (!own) {
       const defEffort = slot !== "default" ? pinnedValue(metadata, "default", "effort") : undefined;
       if (!defEffort) return { text: t("summary.autoEffort") };
       const match = target?.levels.find(l => l.id === defEffort);
-      if (models && target && !match) {
+      if (!targetLoading && target && !match) {
         return { text: t("summary.followDefaultUnsupported", { effort: defEffort }), warn: true };
       }
       return { text: t("summary.followDefaultWith", { label: match?.label ?? defEffort }) };
     }
     const match = target?.levels.find(l => l.id === own);
     if (match) return { text: match.label };
-    return models
-      ? { text: t("summary.unavailableValue", { value: own }), warn: true }
-      : { text: own };
+    return targetLoading
+      ? { text: own }
+      : { text: t("summary.unavailableValue", { value: own }), warn: true };
   }
 
   async function chooseSlot(value: string) {
@@ -272,9 +269,10 @@ export function PilotSettings({ theme }: PluginSurfaceProps) {
           kind={picker.field}
           metadata={metadata}
           models={models}
+          loading={loading}
           saving={busy}
           failed={failed}
-          retry={() => retry(n => n + 1)}
+          retry={retry}
           choose={chooseSlot}
           theme={theme}
         />

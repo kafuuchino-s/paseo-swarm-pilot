@@ -3,8 +3,8 @@ import { FlatList, Icon, TextInput } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import {
-  autoEffort, inheritedModelId, pinnedValue, slotChoices, type Choice, type FieldKind, type Metadata, type Model,
-  type Slot,
+  autoEffort, effectiveModelId, inheritedModelId, pinnedValue, providerOf, slotChoices, type Choice, type FieldKind,
+  type Metadata, type Model, type Slot,
 } from "../shared/children";
 import { messages } from "./messages";
 
@@ -38,12 +38,13 @@ type Props = SelectionProps & {
   metadata: Metadata;
   main?: string;
   models: Model[] | null;
+  loading?: ReadonlySet<string>;
   failed: boolean;
   inSettings?: boolean;
   retry(): void;
 };
 
-export function ChildMenu({ slot, kind, main, metadata, models, failed, inSettings, retry, ...row }: Props) {
+export function ChildMenu({ slot, kind, main, metadata, models, loading, failed, inSettings, retry, ...row }: Props) {
   const { t } = useTranslation(messages);
   const [query, setQuery] = useState("");
   const rawItems = slotChoices(slot, kind, metadata, models ?? [], query, main);
@@ -86,13 +87,18 @@ export function ChildMenu({ slot, kind, main, metadata, models, failed, inSettin
   };
 
   const items = rawItems.map(formatChoice);
+  const isProviderLoading = (modelId?: string) => {
+    const provider = providerOf(modelId);
+    return !!provider && !!loading?.has(provider);
+  };
   if (kind === "model" && models) {
     const inherited = inheritedModelId(slot, metadata, main);
+    const inheritedLoading = isProviderLoading(inherited);
     if (inSettings) {
-      if (slot !== "default" && inherited && !models.some(m => m.id === inherited)) {
+      if (slot !== "default" && inherited && !inheritedLoading && !models.some(m => m.id === inherited)) {
         items[0].description = t("picker.warnDefaultModelUnavailable");
       }
-    } else if (!inherited || !models.some(m => m.id === inherited)) {
+    } else if (!inherited || (!inheritedLoading && !models.some(m => m.id === inherited))) {
       items[0].description = slot === "default"
         ? t("picker.warnMainModelUnknown")
         : t("picker.warnDefaultModelUnavailable");
@@ -101,7 +107,10 @@ export function ChildMenu({ slot, kind, main, metadata, models, failed, inSettin
 
   const { foreground, foregroundMuted, surface2 } = row.theme.colors;
   const headCount = kind === "effort" && slot !== "default" && defaultEffort ? 2 : 1;
-  const info = failed ? t("picker.catalogFailed") : !models ? t("picker.catalogLoading") : items.length === headCount
+  const catalogLoading = !models
+    || (kind === "model" && !!loading && loading.size > 0)
+    || (kind === "effort" && isProviderLoading(effectiveModelId(slot, metadata, main)));
+  const info = failed ? t("picker.catalogFailed") : catalogLoading ? t("picker.catalogLoading") : items.length === headCount
     ? kind === "effort" ? t("picker.noEffortOptions") : t("picker.noMatchingModels")
     : null;
   const hint = info ? <Text style={{ color: foregroundMuted, padding: 10 }}>{info}</Text> : null;

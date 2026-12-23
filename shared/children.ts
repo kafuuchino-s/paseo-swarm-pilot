@@ -52,6 +52,20 @@ export function mainModel({ provider, model }: { provider: string | null; model?
 
 export const shortId = (id: string) => id.split("/").at(-1) || id;
 
+export function providerOf(id: string | undefined) {
+  if (!id) return undefined;
+  const slash = id.indexOf("/");
+  return slash > 0 ? id.slice(0, slash) : undefined;
+}
+
+export function loadingProviders(entries: readonly ProviderEntry[]): Set<string> {
+  const loading = new Set<string>();
+  for (const entry of entries) {
+    if (entry.enabled && entry.status === "loading" && entry.provider) loading.add(entry.provider);
+  }
+  return loading;
+}
+
 export function pinnedValue(metadata: Metadata, slot: Slot, kind: FieldKind) {
   const value = metadata[slotKey(slot, kind)];
   if (typeof value !== "string" || !value) return undefined;

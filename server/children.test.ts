@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  autoEffort, catalog, effortKey, isRoleCustomized, modelKey, patchSlot, resetRolesPatch, roles, slotChoices, slotKey,
-  SlotPatchError,
+  autoEffort, catalog, effortKey, isRoleCustomized, loadingProviders, modelKey, patchSlot, providerOf,
+  resetRolesPatch, roles, slotChoices, slotKey, SlotPatchError, type ProviderEntry,
 } from "../shared/children";
 import { childPolicy } from "./children";
 
@@ -170,4 +170,118 @@ test("childPolicy resolves childLaunch and roleLaunches with independent catalog
   });
   assert.deepEqual(await childPolicy("off", fixed, root, failed), {});
   assert.deepEqual(await childPolicy("persistent", fixed, root, failed), {});
+});
+
+
+test("providerOf and loadingProviders isolate enabled loading providers only", () => {
+  assert.equal(providerOf("pi/bbbc-gemini/gemini-helium"), "pi");
+  assert.equal(providerOf("dsh-pi/deepseek"), "dsh-pi");
+  assert.equal(providerOf("no-slash"), undefined);
+  assert.equal(providerOf("/leading"), undefined);
+  assert.equal(providerOf(undefined), undefined);
+
+  const loading = loadingProviders([
+    ready,
+    { enabled: true, status: "loading", provider: "opencode" },
+    { enabled: false, status: "loading", provider: "disabled-loading" },
+    { enabled: true, status: "error", provider: "broken" },
+  ]);
+  assert.deepEqual([...loading], ["opencode"]);
+});
+
+test("childPolicy waits only when a needed provider is loading and cleans up subscriptions", async () => {
+  const root = { provider: "pi", model: "vendor/cheap" };
+  const expectedBase = { provider: "pi/vendor/cheap", thinkingOptions: ["low", "high"] };
+
+  // Unrelated loading provider does not trigger waiting or subscriptions.
+  let subscribed = 0;
+  let waited = 0;
+  const fast = await childPolicy("ultra", {}, root, {
+    snapshot: async () => ({
+      entries: [ready, { enabled: true, status: "loading", provider: "opencode" }],
+    }),
+    subscribe: () => {
+      subscribed += 1;
+      return () => {};
+    },
+    waitForReady: async () => {
+      waited += 1;
+      return { entries: [ready] };
+    },
+  });
+  assert.equal(subscribed, 0);
+  assert.equal(waited, 0);
+  assert.deepEqual(fast.childLaunch, expectedBase);
+
+  // Needed provider loading resolves via subscribe once it becomes ready (even while another provider stays loading).
+  let listener: ((update: { entries: readonly ProviderEntry[]; cwd?: string }) => void) | undefined;
+  let unsubscribed = false;
+  const loadingPi = { enabled: true, status: "loading", provider: "pi" };
+  const pending = childPolicy("ultra", {}, root, {
+    snapshot: async () => ({ entries: [loadingPi, { enabled: true, status: "loading", provider: "opencode" }] }),
+    subscribe: handler => {
+      listener = handler;
+      return () => { unsubscribed = true; };
+    },
+  }, { timeoutMs: 2_000 });
+
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.ok(listener);
+  // Different cwd update is ignored.
+  listener!({ cwd: "/other", entries: [ready] });
+  assert.equal(unsubscribed, false);
+  // Matching cwd update with pi ready resolves immediately despite opencode still loading.
+  listener!({ entries: [ready, { enabled: true, status: "loading", provider: "opencode" }] });
+  const resolved = await pending;
+  assert.equal(unsubscribed, true);
+  assert.deepEqual(resolved.childLaunch, expectedBase);
+  assert.deepEqual(resolved.roleLaunches?.executor, expectedBase);
+
+  // Race-close: provider becomes ready between first snapshot and subscribe.
+  let snapCount = 0;
+  let raceUnsubscribed = false;
+  const raceClosed = await childPolicy("ultra", {}, root, {
+    snapshot: async () => {
+      snapCount += 1;
+      return { entries: [snapCount === 1 ? loadingPi : ready] };
+    },
+    subscribe: () => () => { raceUnsubscribed = true; },
+  }, { timeoutMs: 2_000 });
+  assert.equal(snapCount, 2);
+  assert.equal(raceUnsubscribed, true);
+  assert.deepEqual(raceClosed.childLaunch, expectedBase);
+
+  // Fallback to waitForReady when subscribe is absent; timeout falls back to latest snapshot.
+  let fallbackSnaps = 0;
+  const viaWait = await childPolicy("ultra", {}, root, {
+    snapshot: async () => {
+      fallbackSnaps += 1;
+      return { entries: [fallbackSnaps === 1 ? loadingPi : ready] };
+    },
+    waitForReady: async () => { throw new Error("Timed out waiting for providers: opencode"); },
+  }, { timeoutMs: 1_000 });
+  assert.equal(fallbackSnaps, 2);
+  assert.deepEqual(viaWait.childLaunch, expectedBase);
+
+  // AbortSignal exits immediately, unsubscribes, and fails closed only for still-loading slots.
+  const ac = new AbortController();
+  let abortedUnsub = false;
+  const otherReady = { enabled: true, status: "ready", provider: "other", models: [{ id: "vendor/cheap" }] };
+  const abortedPromise = childPolicy(
+    "orchestrator",
+    { [slotKey("executor", "model")]: "other/vendor/cheap" },
+    root,
+    {
+      snapshot: async () => ({ entries: [loadingPi, otherReady] }),
+      subscribe: () => () => { abortedUnsub = true; },
+    },
+    { signal: ac.signal, timeoutMs: 5_000 },
+  );
+  await new Promise(resolve => setTimeout(resolve, 10));
+  ac.abort();
+  const aborted = await abortedPromise;
+  assert.equal(abortedUnsub, true);
+  assert.deepEqual(aborted.childLaunch, { blocked: true });
+  assert.deepEqual(aborted.roleLaunches?.executor, { provider: "other/vendor/cheap", thinkingOptions: [] });
+  assert.deepEqual(aborted.roleLaunches?.reviewer, { blocked: true });
 });

@@ -4,8 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { key, selection, type Strategy } from "../shared/pilot";
 import {
-  autoEffort, catalog, delegates, effectiveModelId, hasInvalidValue, isRoleCustomized, mainModel, patchSlot,
-  pinnedValue, roles, shortId, SlotPatchError, type FieldKind, type Model, type Role, type Slot,
+  autoEffort, delegates, effectiveModelId, hasInvalidValue, isRoleCustomized, mainModel, patchSlot,
+  pinnedValue, providerOf, roles, shortId, SlotPatchError, type FieldKind, type Role, type Slot,
 } from "../shared/children";
 import {
   clearConversationOverridesPatch, emptyDefaults, encodeOverridePatch, encodeStrategyOverride,
@@ -13,6 +13,7 @@ import {
 } from "../shared/settings";
 import { ChildMenu, ChoiceRow } from "./child-menu";
 import { messages, roleHintKey, roleLabelKey, strategyKey } from "./messages";
+import { useModelCatalog } from "./use-models";
 
 const strategies: Strategy[] = ["off", "smart", "ultra", "persistent", "orchestrator", "swarm", "orchestrator+swarm", "boost"];
 
@@ -40,9 +41,7 @@ export function PilotPanel({ composer, defaults = emptyDefaults, theme, showTitl
   const [page, setPage] = useState<Page>(null);
   const [saving, setSaving] = useState(false);
   const lock = useRef(false);
-  const [models, setModels] = useState<Model[] | null>(null);
-  const [failed, setFailed] = useState(false);
-  const [attempt, retry] = useState(0);
+  const { models, loading, failed, retry } = useModelCatalog(providers, open);
   const rawMetadata = composer.agent.metadata;
   const metadata = mergeDefaults(rawMetadata, defaults);
   const main = mainModel(composer.agent);
@@ -65,18 +64,8 @@ export function PilotPanel({ composer, defaults = emptyDefaults, theme, showTitl
     current?.kind === "slot" && current.slot !== "default" ? { kind: "roles" } : null);
 
   useEffect(() => {
-    if (!open) {
-      setPage(null);
-      setModels(null);
-      return;
-    }
-    let active = true;
-    setFailed(false);
-    providers.snapshot().then(snapshot => {
-      if (active) setModels(catalog(snapshot.entries));
-    }).catch(() => { if (active) setFailed(true); });
-    return () => { active = false; };
-  }, [open, providers, attempt]);
+    if (!open) setPage(null);
+  }, [open]);
 
   useEffect(() => {
     if (!enabled && page && page.kind !== "strategy") setPage(null);
@@ -120,39 +109,46 @@ export function PilotPanel({ composer, defaults = emptyDefaults, theme, showTitl
     }
   }
 
+  const isProviderLoading = (modelId?: string) => {
+    const provider = providerOf(modelId);
+    return !!provider && loading.has(provider);
+  };
+
   function slotSummary(slot: Slot, field: FieldKind): Summary {
     if (hasInvalidValue(metadata, slot, field)) return { text: t("summary.invalidConfig"), warn: true };
     const own = pinnedValue(metadata, slot, field);
     if (field === "model") {
       if (!own) {
-        if (slot === "default" && main && models && !models.some(m => m.id === main)) {
+        if (slot === "default" && main && models && !isProviderLoading(main) && !models.some(m => m.id === main)) {
           return { text: t("summary.followMainUnavailable"), warn: true };
         }
         return { text: slot === "default" ? t("summary.followMain") : t("summary.followDefaultModel") };
       }
       const match = models?.find(m => m.id === own);
       if (match) return { text: match.label };
-      return models
-        ? { text: t("summary.unavailableValue", { value: shortId(own) }), warn: true }
-        : { text: shortId(own) };
+      return !models || isProviderLoading(own)
+        ? { text: shortId(own) }
+        : { text: t("summary.unavailableValue", { value: shortId(own) }), warn: true };
     }
 
-    const target = models?.find(m => m.id === effectiveModelId(slot, metadata, main));
+    const targetId = effectiveModelId(slot, metadata, main);
+    const target = models?.find(m => m.id === targetId);
+    const targetLoading = !models || isProviderLoading(targetId);
     if (slot !== "default" && own === autoEffort) return { text: t("summary.autoEffort") };
     if (!own) {
       const defEffort = slot !== "default" ? pinnedValue(metadata, "default", "effort") : undefined;
       if (!defEffort) return { text: t("summary.autoEffort") };
       const match = target?.levels.find(l => l.id === defEffort);
-      if (models && target && !match) {
+      if (!targetLoading && target && !match) {
         return { text: t("summary.followDefaultUnsupported", { effort: defEffort }), warn: true };
       }
       return { text: t("summary.followDefaultWith", { label: match?.label ?? defEffort }) };
     }
     const match = target?.levels.find(l => l.id === own);
     if (match) return { text: match.label };
-    return models
-      ? { text: t("summary.unavailableValue", { value: own }), warn: true }
-      : { text: own };
+    return targetLoading
+      ? { text: own }
+      : { text: t("summary.unavailableValue", { value: own }), warn: true };
   }
 
   function rolesSummary(): Summary {
@@ -237,8 +233,8 @@ export function PilotPanel({ composer, defaults = emptyDefaults, theme, showTitl
         </Pressable>}
       </>
       : enabled && <ChildMenu key={pageKey(page)} slot={page.slot} kind={page.field} main={main} theme={theme}
-        metadata={metadata} models={models} saving={saving} failed={failed}
-        retry={() => retry(n => n + 1)} choose={choose} />}
+        metadata={metadata} models={models} loading={loading} saving={saving} failed={failed}
+        retry={retry} choose={choose} />}
   </>;
 
   // The searchable FlatList owns scrolling; other draft pages use the host's auto-sized modal body.

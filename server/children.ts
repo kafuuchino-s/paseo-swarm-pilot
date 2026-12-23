@@ -1,6 +1,6 @@
 import {
-  autoEffort, catalog, delegates, hasInvalidValue, mainModel, pinnedValue, roles, type Metadata, type Model,
-  type ProviderEntry, type Role, type Slot,
+  autoEffort, catalog, delegates, effectiveModelId, hasInvalidValue, loadingProviders, mainModel, pinnedValue,
+  providerOf, roles, type Metadata, type Model, type ProviderEntry, type Role, type Slot,
 } from "../shared/children";
 import type { Strategy } from "../shared/pilot";
 
@@ -10,7 +10,105 @@ export type LaunchSpec =
 
 export type RoleLaunches = Record<Role, LaunchSpec>;
 
+export type ProviderSnapshot = { entries: readonly ProviderEntry[]; cwd?: string };
+export type ProviderCatalogSource =
+  | (() => Promise<ProviderSnapshot>)
+  | {
+      snapshot(): Promise<ProviderSnapshot>;
+      waitForReady?(options?: { timeoutMs?: number }): Promise<ProviderSnapshot>;
+      subscribe?(handler: (update: ProviderSnapshot) => void): () => void;
+    };
+
+export type ChildPolicyOptions = {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+};
+
 const blocked: LaunchSpec = { blocked: true };
+const defaultWaitTimeoutMs = 15_000;
+
+function neededProviders(metadata: Metadata, main: string | undefined): Set<string> {
+  const needed = new Set<string>();
+  const slots: Slot[] = ["default", ...roles];
+  for (const slot of slots) {
+    const provider = providerOf(effectiveModelId(slot, metadata, main));
+    if (provider) needed.add(provider);
+  }
+  return needed;
+}
+
+function hasNeededLoading(entries: readonly ProviderEntry[], needed: ReadonlySet<string>) {
+  if (needed.size === 0) return false;
+  const loading = loadingProviders(entries);
+  for (const provider of needed) {
+    if (loading.has(provider)) return true;
+  }
+  return false;
+}
+
+async function resolveSnapshot(
+  source: ProviderCatalogSource,
+  needed: ReadonlySet<string>,
+  options?: ChildPolicyOptions,
+): Promise<ProviderSnapshot> {
+  if (typeof source === "function") return await source();
+  const first = await source.snapshot();
+  if (!hasNeededLoading(first.entries, needed) || options?.signal?.aborted) return first;
+
+  const timeoutMs = options?.timeoutMs ?? defaultWaitTimeoutMs;
+
+  if (typeof source.subscribe === "function") {
+    const waited = await new Promise<ProviderSnapshot | null>(resolve => {
+      let done = false;
+      let latest = first;
+      let unsubscribe: (() => void) | undefined;
+      const finish = (snap: ProviderSnapshot | null) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        unsubscribe?.();
+        options?.signal?.removeEventListener("abort", onAbort);
+        resolve(snap);
+      };
+      const onAbort = () => finish(latest);
+      options?.signal?.addEventListener("abort", onAbort, { once: true });
+      const timer = setTimeout(() => finish(latest), timeoutMs);
+
+      try {
+        unsubscribe = source.subscribe!(update => {
+          if (update.cwd !== first.cwd) return;
+          latest = update;
+          if (!hasNeededLoading(update.entries, needed)) finish(update);
+        });
+      } catch {
+        finish(null);
+        return;
+      }
+
+      // Close the race window if a needed provider finished between `first` and `subscribe`.
+      void source.snapshot().then(snap => {
+        if (done) return;
+        latest = snap;
+        if (!hasNeededLoading(snap.entries, needed)) finish(snap);
+      }).catch(() => {});
+    });
+    if (waited) return waited;
+  }
+
+  if (typeof source.waitForReady === "function") {
+    try {
+      return await source.waitForReady({ timeoutMs });
+    } catch {
+      try {
+        return await source.snapshot();
+      } catch {
+        return first;
+      }
+    }
+  }
+
+  return first;
+}
 
 function resolveSlot(slot: Slot, metadata: Metadata, main: string | undefined, models: Model[]): LaunchSpec {
   if (hasInvalidValue(metadata, slot, "model") || hasInvalidValue(metadata, slot, "effort")) return blocked;
@@ -47,13 +145,14 @@ export async function childPolicy(
   strategy: Strategy,
   metadata: Metadata,
   root: Parameters<typeof mainModel>[0],
-  snapshot: () => Promise<{ entries: readonly ProviderEntry[] }>,
+  source: ProviderCatalogSource,
+  options?: ChildPolicyOptions,
 ): Promise<{ childLaunch?: LaunchSpec; roleLaunches?: RoleLaunches }> {
   if (!delegates(strategy)) return {};
   const main = mainModel(root);
   let models: Model[];
   try {
-    models = catalog((await snapshot()).entries);
+    models = catalog((await resolveSnapshot(source, neededProviders(metadata, main), options)).entries);
   } catch {
     return {
       childLaunch: blocked,
