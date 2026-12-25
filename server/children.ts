@@ -1,6 +1,7 @@
 import {
   autoEffort, catalog, delegates, effectiveModelId, hasInvalidValue, loadingProviders, mainModel, pinnedValue,
-  providerOf, roles, type Metadata, type Model, type ProviderEntry, type Role, type Slot,
+  providerOf, roles, snapshotEntries, type Metadata, type Model, type ProviderEntry, type ProviderSnapshotLike,
+  type Role, type Slot,
 } from "../shared/children";
 import type { Strategy } from "../shared/pilot";
 
@@ -10,7 +11,7 @@ export type LaunchSpec =
 
 export type RoleLaunches = Record<Role, LaunchSpec>;
 
-export type ProviderSnapshot = { entries: readonly ProviderEntry[]; cwd?: string };
+export type ProviderSnapshot = ProviderSnapshotLike;
 export type ProviderCatalogSource =
   | (() => Promise<ProviderSnapshot>)
   | {
@@ -53,7 +54,7 @@ async function resolveSnapshot(
 ): Promise<ProviderSnapshot> {
   if (typeof source === "function") return await source();
   const first = await source.snapshot();
-  if (!hasNeededLoading(first.entries, needed) || options?.signal?.aborted) return first;
+  if (!hasNeededLoading(snapshotEntries(first), needed) || options?.signal?.aborted) return first;
 
   const timeoutMs = options?.timeoutMs ?? defaultWaitTimeoutMs;
 
@@ -78,7 +79,7 @@ async function resolveSnapshot(
         unsubscribe = source.subscribe!(update => {
           if (update.cwd !== first.cwd) return;
           latest = update;
-          if (!hasNeededLoading(update.entries, needed)) finish(update);
+          if (!hasNeededLoading(snapshotEntries(update), needed)) finish(update);
         });
       } catch {
         finish(null);
@@ -89,7 +90,7 @@ async function resolveSnapshot(
       void source.snapshot().then(snap => {
         if (done) return;
         latest = snap;
-        if (!hasNeededLoading(snap.entries, needed)) finish(snap);
+        if (!hasNeededLoading(snapshotEntries(snap), needed)) finish(snap);
       }).catch(() => {});
     });
     if (waited) return waited;
@@ -152,7 +153,7 @@ export async function childPolicy(
   const main = mainModel(root);
   let models: Model[];
   try {
-    models = catalog((await resolveSnapshot(source, neededProviders(metadata, main), options)).entries);
+    models = catalog(snapshotEntries(await resolveSnapshot(source, neededProviders(metadata, main), options)));
   } catch {
     return {
       childLaunch: blocked,

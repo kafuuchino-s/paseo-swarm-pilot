@@ -19,9 +19,35 @@ export type Choice = {
   unsupportedEffort?: string;
 };
 export type Model = { id: string; label: string; levels: { id: string; label: string }[] };
+export type ThinkingOptionLike = { id: string; label?: string };
+export type ProviderModelEntry = {
+  id: string;
+  label?: string;
+  isSelectable?: boolean;
+  thinkingOptions?: readonly ThinkingOptionLike[];
+};
 export type ProviderEntry = {
-  provider: string; enabled: boolean; status: string;
-  models?: { id: string; label?: string; isSelectable?: boolean; thinkingOptions?: { id: string; label?: string }[] }[];
+  provider: string;
+  enabled: boolean;
+  status: string;
+  models?: readonly ProviderModelEntry[];
+};
+export type CompactProviderSnapshot = {
+  entries: readonly {
+    provider: string;
+    enabled?: boolean;
+    status: string;
+    models?: readonly (ProviderModelEntry & { thinkingSet?: number })[];
+  }[];
+  thinkingSets?: readonly {
+    options: readonly ThinkingOptionLike[];
+    defaultOptionId?: string;
+  }[];
+};
+export type ProviderSnapshotLike = {
+  entries?: readonly ProviderEntry[];
+  compactSnapshot?: CompactProviderSnapshot;
+  cwd?: string;
 };
 
 export type PatchErrorCode = "unavailable" | "unsupported-default-effort";
@@ -64,6 +90,30 @@ export function loadingProviders(entries: readonly ProviderEntry[]): Set<string>
     if (entry.enabled && entry.status === "loading" && entry.provider) loading.add(entry.provider);
   }
   return loading;
+}
+
+
+// Paseo Desktop 0.22.4+ configures DaemonClient with `providerSnapshots: "wire"`,
+// leaving `entries` empty and placing providers + deduplicated thinkingSets in `compactSnapshot`.
+export function snapshotEntries(snapshot: ProviderSnapshotLike | null | undefined): readonly ProviderEntry[] {
+  if (!snapshot) return [];
+  if (snapshot.entries && snapshot.entries.length > 0) return snapshot.entries;
+  const compact = snapshot.compactSnapshot;
+  if (!compact?.entries) return snapshot.entries ?? [];
+  const sets = compact.thinkingSets ?? [];
+  return compact.entries.map(entry => {
+    const enabled = entry.enabled !== false;
+    if (!entry.models) return { ...entry, enabled, models: undefined };
+    return {
+      ...entry,
+      enabled,
+      models: entry.models.map(model => {
+        if (model.thinkingOptions !== undefined || model.thinkingSet === undefined) return model;
+        const set = sets[model.thinkingSet];
+        return set ? { ...model, thinkingOptions: set.options } : model;
+      }),
+    };
+  });
 }
 
 export function pinnedValue(metadata: Metadata, slot: Slot, kind: FieldKind) {

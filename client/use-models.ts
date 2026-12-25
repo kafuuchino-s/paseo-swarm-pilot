@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
-import { catalog, loadingProviders, type Model, type ProviderEntry } from "../shared/children";
+import {
+  catalog, loadingProviders, snapshotEntries, type Model, type ProviderEntry, type ProviderSnapshotLike,
+} from "../shared/children";
 
-export type ClientProviderSnapshot = { entries: readonly ProviderEntry[]; cwd?: string };
+export type ClientProviderSnapshot = ProviderSnapshotLike;
 export type ClientProviders = {
   snapshot(): Promise<ClientProviderSnapshot>;
   waitForReady?(options?: { timeoutMs?: number }): Promise<ClientProviderSnapshot>;
@@ -40,12 +42,13 @@ export function observeModelCatalog(
     try {
       unsubscribe = providers.subscribe(update => {
         if (!alive) return;
+        const entries = snapshotEntries(update);
         if (!settled) {
-          pendingUpdates.set(update.cwd, update.entries);
+          pendingUpdates.set(update.cwd, entries);
           return;
         }
         if (update.cwd !== snapshotCwd) return;
-        apply(update.entries);
+        apply(entries);
       });
     } catch {
       unsubscribe = undefined;
@@ -56,16 +59,16 @@ export function observeModelCatalog(
     if (!alive) return;
     settled = true;
     snapshotCwd = snapshot.cwd;
-    const entries = pendingUpdates.get(snapshotCwd) ?? snapshot.entries;
+    const entries = pendingUpdates.get(snapshotCwd) ?? snapshotEntries(snapshot);
     pendingUpdates.clear();
     apply(entries);
 
     if (!unsubscribe && loadingProviders(entries).size > 0 && typeof providers.waitForReady === "function") {
       void providers.waitForReady({ timeoutMs: waitTimeoutMs }).then(ready => {
-        apply(ready.entries);
+        apply(snapshotEntries(ready));
       }).catch(() => {
         if (!alive) return;
-        void providers.snapshot().then(latest => apply(latest.entries)).catch(() => {});
+        void providers.snapshot().then(latest => apply(snapshotEntries(latest))).catch(() => {});
       });
     }
   }).catch(() => {

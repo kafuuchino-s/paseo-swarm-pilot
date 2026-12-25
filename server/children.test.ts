@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   autoEffort, catalog, effortKey, isRoleCustomized, loadingProviders, modelKey, patchSlot, providerOf,
-  resetRolesPatch, roles, slotChoices, slotKey, SlotPatchError, type ProviderEntry,
+  resetRolesPatch, roles, slotChoices, slotKey, SlotPatchError, snapshotEntries, type ProviderEntry,
 } from "../shared/children";
 import { childPolicy } from "./children";
 
@@ -284,4 +284,61 @@ test("childPolicy waits only when a needed provider is loading and cleans up sub
   assert.deepEqual(aborted.childLaunch, { blocked: true });
   assert.deepEqual(aborted.roleLaunches?.executor, { provider: "other/vendor/cheap", thinkingOptions: [] });
   assert.deepEqual(aborted.roleLaunches?.reviewer, { blocked: true });
+});
+
+
+test("snapshotEntries and childPolicy expand Paseo 0.22.4 wire compactSnapshot payloads", async () => {
+  const wireSnapshot = {
+    entries: [],
+    compactSnapshot: {
+      entries: [
+        {
+          provider: "pi",
+          enabled: true,
+          status: "ready",
+          models: [
+            { id: "bbbc-gemini/gemini-4-neon", label: "Gemini 4 Neon", thinkingSet: 0 },
+            { id: "bbbc-gemini/gemini-helium", label: "Gemini Helium", thinkingSet: 0 },
+            { id: "missing-set", label: "Missing Set", thinkingSet: 99 },
+          ],
+        },
+        {
+          provider: "opencode",
+          status: "loading",
+        },
+      ],
+      thinkingSets: [
+        { options: [{ id: "low", label: "Low" }, { id: "high", label: "High" }], defaultOptionId: "low" },
+      ],
+    },
+  };
+
+  const expanded = snapshotEntries(wireSnapshot);
+  assert.equal(expanded.length, 2);
+  assert.deepEqual([...loadingProviders(expanded)], ["opencode"]);
+
+  const parsed = catalog(expanded);
+  assert.deepEqual(parsed.map(m => m.id), [
+    "pi/bbbc-gemini/gemini-4-neon",
+    "pi/bbbc-gemini/gemini-helium",
+    "pi/missing-set",
+  ]);
+  assert.deepEqual(parsed[0].levels.map(l => l.id), ["low", "high"]);
+  assert.deepEqual(parsed[2].levels, []);
+
+  const res = await childPolicy(
+    "ultra",
+    { [slotKey("executor", "model")]: "pi/bbbc-gemini/gemini-helium", [slotKey("executor", "effort")]: "high" },
+    { provider: "pi", model: "bbbc-gemini/gemini-4-neon" },
+    { snapshot: async () => wireSnapshot },
+  );
+  assert.deepEqual(res.childLaunch, {
+    provider: "pi/bbbc-gemini/gemini-4-neon",
+    thinkingOptions: ["low", "high"],
+  });
+  assert.deepEqual(res.roleLaunches?.executor, {
+    provider: "pi/bbbc-gemini/gemini-helium",
+    thinkingOptions: ["low", "high"],
+    thinkingOptionId: "high",
+  });
 });

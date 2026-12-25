@@ -128,3 +128,71 @@ test("observeModelCatalog falls back to waitForReady without subscribe and recov
   assert.deepEqual(errStates[1].models?.map(m => m.id), ["pi/bbbc-gemini/gemini-helium"]);
   stopErr();
 });
+
+
+test("observeModelCatalog expands Paseo 0.22.4 wire compactSnapshot payloads on snapshot and subscribe updates", async () => {
+  const states: CatalogUpdate[] = [];
+  let listener: ((update: ClientProviderSnapshot) => void) | undefined;
+
+  const stop = observeModelCatalog({
+    snapshot: async () => ({
+      entries: [],
+      compactSnapshot: {
+        entries: [
+          { provider: "pi", enabled: true, status: "loading" },
+          {
+            provider: "dsh-pi",
+            enabled: true,
+            status: "ready",
+            models: [{ id: "deepseek-v4", label: "DeepSeek V4", thinkingSet: 0 }],
+          },
+        ],
+        thinkingSets: [{ options: [{ id: "medium", label: "Medium" }] }],
+      },
+    }),
+    subscribe: handler => {
+      listener = handler;
+      return () => {};
+    },
+  }, state => states.push(state));
+
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(states.length, 1);
+  assert.deepEqual([...states[0].loading], ["pi"]);
+  assert.deepEqual(states[0].models?.map(m => m.id), ["dsh-pi/deepseek-v4"]);
+  assert.deepEqual(states[0].models?.[0].levels.map(l => l.id), ["medium"]);
+
+  listener!({
+    entries: [],
+    compactSnapshot: {
+      entries: [
+        {
+          provider: "pi",
+          enabled: true,
+          status: "ready",
+          models: [
+            { id: "bbbc-gemini/gemini-4-neon", label: "Gemini 4 Neon", thinkingSet: 0 },
+            { id: "bbbc-gemini/gemini-helium", label: "Gemini Helium", thinkingSet: 0 },
+          ],
+        },
+        {
+          provider: "dsh-pi",
+          enabled: true,
+          status: "ready",
+          models: [{ id: "deepseek-v4", label: "DeepSeek V4" }],
+        },
+      ],
+      thinkingSets: [{ options: [{ id: "low", label: "Low" }, { id: "high", label: "High" }] }],
+    },
+  });
+
+  assert.equal(states.length, 2);
+  assert.deepEqual([...states[1].loading], []);
+  assert.deepEqual(states[1].models?.map(m => m.id), [
+    "pi/bbbc-gemini/gemini-4-neon",
+    "pi/bbbc-gemini/gemini-helium",
+    "dsh-pi/deepseek-v4",
+  ]);
+  assert.deepEqual(states[1].models?.[1].levels.map(l => l.id), ["low", "high"]);
+  stop();
+});
